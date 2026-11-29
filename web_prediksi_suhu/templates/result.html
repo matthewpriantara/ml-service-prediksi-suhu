@@ -1,0 +1,89 @@
+{% extends "layout.html" %}
+
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-lg-8">
+        {% if error %}
+        <div class="alert alert-danger" role="alert">
+            <h4 class="alert-heading"><i class="fa-solid fa-triangle-exclamation me-2"></i>Terjadi Kesalahan!</h4>
+            <p>{{ error }}</p>
+            <hr>
+            <a href="/" class="btn btn-outline-danger">Kembali ke Form Input</a>
+        </div>
+        {% else %}
+        <!-- Card Hasil Prediksi Utama -->
+        <div class="card mb-4 border-top border-primary border-4">
+            <div class="card-body text-center p-5">
+                <span class="badge bg-primary text-uppercase mb-3 px-3 py-2">Hasil Inferensi Model Machine Learning</span>
+                <h1 class="display-3 fw-bold text-primary mb-2">{{ prediction }} °C</h1>
+                <h4 class="fw-semibold text-secondary mb-4">Estimasi Suhu Udara Maksimum Besok (Next_Tmax)</h4>
+                
+                <div class="alert {{ alert_class }} d-inline-flex align-items-center px-4 py-2 mb-4" role="alert">
+                    <i class="fa-solid {{ icon }} fa-lg me-2"></i>
+                    <strong class="fs-5">Kategori: {{ category }}</strong>
+                </div>
+
+                <div class="row justify-content-center mt-3 g-3">
+                    <div class="col-sm-4">
+                        <div class="p-3 bg-light rounded-3 border">
+                            <small class="text-muted d-block mb-1">Suhu Maks Hari Ini</small>
+                            <span class="fs-4 fw-bold text-dark">{{ inputs.Present_Tmax }} °C</span>
+                        </div>
+                    </div>
+                    <div class="col-sm-4">
+                        <div class="p-3 bg-light rounded-3 border">
+                            <small class="text-muted d-block mb-1">Perubahan (Delta)</small>
+                            <span class="fs-4 fw-bold {% if delta > 0 %}text-danger{% elif delta < 0 %}text-primary{% else %}text-secondary{% endif %}">
+                                {% if delta > 0 %}+{% endif %}{{ delta }} °C
+                            </span>
+                        </div>
+                    </div>
+                    <div class="col-sm-4">
+                        <div class="p-3 bg-light rounded-3 border">
+                            <small class="text-muted d-block mb-1">Model Estimator</small>
+                            <span class="fs-6 fw-bold text-dark">Random Forest</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Ringkasan Input Data -->
+        <div class="card mb-4">
+            <div class="card-header py-3">
+                <i class="fa-solid fa-list-check text-primary me-2"></i><strong>Parameter Masukan (Input Features)</strong>
+            </div>
+            <div class="card-body p-0">
+                <table class="table table-striped table-hover mb-0">
+                    <thead class="table-light">
+                        <tr>
+                            <th>Parameter Cuaca / Lingkungan</th>
+                            <th class="text-end">Nilai Masukan</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr><td>Suhu Maksimum Hari Ini (Present_Tmax)</td><td class="text-end fw-semibold">{{ inputs.Present_Tmax }} °C</td></tr>
+                        <tr><td>Suhu Minimum Hari Ini (Present_Tmin)</td><td class="text-end fw-semibold">{{ inputs.Present_Tmin }} °C</td></tr>
+                        <tr><td>LDAPS Model Tmax Lapse</td><td class="text-end fw-semibold">{{ inputs.LDAPS_Tmax_lapse }} °C</td></tr>
+                        <tr><td>LDAPS Model Tmin Lapse</td><td class="text-end fw-semibold">{{ inputs.LDAPS_Tmin_lapse }} °C</td></tr>
+                        <tr><td>Kelembapan Relatif (RHmin / RHmax)</td><td class="text-end fw-semibold">{{ inputs.LDAPS_RHmin }}% / {{ inputs.LDAPS_RHmax }}%</td></tr>
+                        <tr><td>Kecepatan Angin (LDAPS_WS)</td><td class="text-end fw-semibold">{{ inputs.LDAPS_WS }} m/s</td></tr>
+                        <tr><td>Radiasi Matahari (Solar Radiation)</td><td class="text-end fw-semibold">{{ inputs.Solar_radiation }} MJ/m²</td></tr>
+                        <tr><td>Elevasi Stasiun (DEM) / Slope</td><td class="text-end fw-semibold">{{ inputs.DEM }} m / {{ inputs.Slope }}°</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <div class="text-center mb-5">
+            <a href="/" class="btn btn-outline-primary me-2">
+                <i class="fa-solid fa-arrow-left me-1"></i> Input Data Baru
+            </a>
+            <a href="/" class="btn btn-primary">
+                <i class="fa-solid fa-rotate-right me-1"></i> Ulangi Prediksi
+            </a>
+        </div>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

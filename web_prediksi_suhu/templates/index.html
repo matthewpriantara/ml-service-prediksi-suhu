@@ -1,0 +1,155 @@
+{% extends "layout.html" %}
+
+{% block content %}
+<div class="row mb-4">
+    <div class="col-md-12">
+        <div class="card bg-white p-4">
+            <div class="d-flex justify-content-between align-items-center">
+                <div>
+                    <h3 class="fw-bold text-dark mb-1">Prediksi Suhu Udara Maksimum Hari Berikutnya (Next_Tmax)</h3>
+                    <p class="text-muted mb-0">Model Machine Learning Terkoreksi Bias untuk Peramalan Suhu Kota Seoul, Korea Selatan</p>
+                </div>
+                <div class="d-flex gap-2">
+                    <span class="badge bg-primary-subtle text-primary border border-primary-subtle metric-badge">R² Score: 0.8933</span>
+                    <span class="badge bg-success-subtle text-success border border-success-subtle metric-badge">MAE: 0.74 °C</span>
+                    <span class="badge bg-info-subtle text-info border border-info-subtle metric-badge">RMSE: 1.00 °C</span>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<form action="/predict" method="POST">
+    <div class="row">
+        <!-- Kolom Kiri: Parameter Observasi Hari Ini & Geografis -->
+        <div class="col-lg-6 mb-4">
+            <div class="card h-100">
+                <div class="card-header py-3">
+                    <i class="fa-solid fa-thermometer-half text-primary me-2"></i><strong>1. Observasi Cuaca Hari Ini & Lokasi</strong>
+                </div>
+                <div class="card-body">
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold">Suhu Maksimum Hari Ini (Present_Tmax) [°C]</label>
+                        <input type="number" step="0.1" class="form-control" name="Present_Tmax" value="{{ defaults.Present_Tmax }}" required>
+                        <div class="form-text">Suhu udara tertinggi yang tercatat pada hari berjalan.</div>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold">Suhu Minimum Hari Ini (Present_Tmin) [°C]</label>
+                        <input type="number" step="0.1" class="form-control" name="Present_Tmin" value="{{ defaults.Present_Tmin }}" required>
+                        <div class="form-text">Suhu udara terendah yang tercatat pada hari berjalan.</div>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold">Radiasi Matahari (Solar Radiation) [MJ/m²]</label>
+                        <input type="number" step="0.1" class="form-control" name="Solar_radiation" value="{{ defaults.Solar_radiation }}" required>
+                    </div>
+                    <div class="row">
+                        <div class="col-md-6 mb-3">
+                            <label class="form-label fw-semibold">Garis Lintang (Latitude)</label>
+                            <input type="number" step="0.001" class="form-control" name="lat" value="{{ defaults.lat }}" required>
+                        </div>
+                        <div class="col-md-6 mb-3">
+                            <label class="form-label fw-semibold">Garis Bujur (Longitude)</label>
+                            <input type="number" step="0.001" class="form-control" name="lon" value="{{ defaults.lon }}" required>
+                        </div>
+                    </div>
+                    <div class="row">
+                        <div class="col-md-6 mb-3">
+                            <label class="form-label fw-semibold">Elevasi Stasiun (DEM) [m]</label>
+                            <input type="number" step="0.1" class="form-control" name="DEM" value="{{ defaults.DEM }}" required>
+                        </div>
+                        <div class="col-md-6 mb-3">
+                            <label class="form-label fw-semibold">Kemiringan Lereng (Slope) [°]</label>
+                            <input type="number" step="0.01" class="form-control" name="Slope" value="{{ defaults.Slope }}" required>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Kolom Kanan: Parameter Prediksi Model Numerik LDAPS -->
+        <div class="col-lg-6 mb-4">
+            <div class="card h-100">
+                <div class="card-header py-3">
+                    <i class="fa-solid fa-wind text-primary me-2"></i><strong>2. Prediksi Model Fisik Atmosfer (LDAPS)</strong>
+                </div>
+                <div class="card-body">
+                    <div class="row">
+                        <div class="col-md-6 mb-3">
+                            <label class="form-label fw-semibold">LDAPS Tmax Lapse [°C]</label>
+                            <input type="number" step="0.1" class="form-control" name="LDAPS_Tmax_lapse" value="{{ defaults.LDAPS_Tmax_lapse }}" required>
+                        </div>
+                        <div class="col-md-6 mb-3">
+                            <label class="form-label fw-semibold">LDAPS Tmin Lapse [°C]</label>
+                            <input type="number" step="0.1" class="form-control" name="LDAPS_Tmin_lapse" value="{{ defaults.LDAPS_Tmin_lapse }}" required>
+                        </div>
+                    </div>
+                    <div class="row">
+                        <div class="col-md-6 mb-3">
+                            <label class="form-label fw-semibold">Kelembapan Relatif Min (%)</label>
+                            <input type="number" step="0.1" class="form-control" name="LDAPS_RHmin" value="{{ defaults.LDAPS_RHmin }}" required>
+                        </div>
+                        <div class="col-md-6 mb-3">
+                            <label class="form-label fw-semibold">Kelembapan Relatif Max (%)</label>
+                            <input type="number" step="0.1" class="form-control" name="LDAPS_RHmax" value="{{ defaults.LDAPS_RHmax }}" required>
+                        </div>
+                    </div>
+                    <div class="row">
+                        <div class="col-md-6 mb-3">
+                            <label class="form-label fw-semibold">Kecepatan Angin (LDAPS_WS) [m/s]</label>
+                            <input type="number" step="0.1" class="form-control" name="LDAPS_WS" value="{{ defaults.LDAPS_WS }}" required>
+                        </div>
+                        <div class="col-md-6 mb-3">
+                            <label class="form-label fw-semibold">Fluks Panas Laten (LDAPS_LH)</label>
+                            <input type="number" step="0.1" class="form-control" name="LDAPS_LH" value="{{ defaults.LDAPS_LH }}" required>
+                        </div>
+                    </div>
+                    <label class="form-label fw-semibold mb-1">Fraksi Tutupan Awan (Cloud Cover 6-jam)</label>
+                    <div class="row">
+                        <div class="col-3 mb-3">
+                            <input type="number" step="0.01" class="form-control" name="LDAPS_CC1" value="{{ defaults.LDAPS_CC1 }}" title="CC1" required>
+                            <small class="text-muted d-block text-center">CC1 (00h)</small>
+                        </div>
+                        <div class="col-3 mb-3">
+                            <input type="number" step="0.01" class="form-control" name="LDAPS_CC2" value="{{ defaults.LDAPS_CC2 }}" title="CC2" required>
+                            <small class="text-muted d-block text-center">CC2 (06h)</small>
+                        </div>
+                        <div class="col-3 mb-3">
+                            <input type="number" step="0.01" class="form-control" name="LDAPS_CC3" value="{{ defaults.LDAPS_CC3 }}" title="CC3" required>
+                            <small class="text-muted d-block text-center">CC3 (12h)</small>
+                        </div>
+                        <div class="col-3 mb-3">
+                            <input type="number" step="0.01" class="form-control" name="LDAPS_CC4" value="{{ defaults.LDAPS_CC4 }}" title="CC4" required>
+                            <small class="text-muted d-block text-center">CC4 (18h)</small>
+                        </div>
+                    </div>
+                    <label class="form-label fw-semibold mb-1">Estimasi Curah Hujan 6-jam (LDAPS PPT) [mm]</label>
+                    <div class="row">
+                        <div class="col-3 mb-3">
+                            <input type="number" step="0.1" class="form-control" name="LDAPS_PPT1" value="{{ defaults.LDAPS_PPT1 }}" title="PPT1" required>
+                            <small class="text-muted d-block text-center">PPT1</small>
+                        </div>
+                        <div class="col-3 mb-3">
+                            <input type="number" step="0.1" class="form-control" name="LDAPS_PPT2" value="{{ defaults.LDAPS_PPT2 }}" title="PPT2" required>
+                            <small class="text-muted d-block text-center">PPT2</small>
+                        </div>
+                        <div class="col-3 mb-3">
+                            <input type="number" step="0.1" class="form-control" name="LDAPS_PPT3" value="{{ defaults.LDAPS_PPT3 }}" title="PPT3" required>
+                            <small class="text-muted d-block text-center">PPT3</small>
+                        </div>
+                        <div class="col-3 mb-3">
+                            <input type="number" step="0.1" class="form-control" name="LDAPS_PPT4" value="{{ defaults.LDAPS_PPT4 }}" title="PPT4" required>
+                            <small class="text-muted d-block text-center">PPT4</small>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="text-center mt-2">
+        <button type="submit" class="btn btn-primary btn-lg px-5 shadow">
+            <i class="fa-solid fa-calculator me-2"></i> Lakukan Prediksi Suhu Esok Hari
+        </button>
+    </div>
+</form>
+{% endblock %}

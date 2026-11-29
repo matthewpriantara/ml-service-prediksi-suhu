@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}Dashboard Prediksi Suhu Seoul{% endblock %}</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <style>
+        body { background-color: #f4f6f9; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+        .navbar-brand { font-weight: bold; letter-spacing: 0.5px; }
+        .card { border: none; border-radius: 12px; box-shadow: 0 4px 12px rgba(0,0,0,0.06); }
+        .card-header { background-color: #ffffff; border-bottom: 1px solid #edf2f7; font-weight: 600; border-top-left-radius: 12px !important; border-top-right-radius: 12px !important; }
+        .btn-primary { background-color: #2563eb; border-color: #2563eb; border-radius: 8px; font-weight: 500; }
+        .btn-primary:hover { background-color: #1d4ed8; }
+        .metric-badge { font-size: 0.85rem; padding: 6px 12px; border-radius: 20px; font-weight: 600; }
+        footer { font-size: 0.85rem; color: #64748b; }
+    </style>
+</head>
+<body>
+    <nav class="navbar navbar-expand-lg navbar-dark bg-primary shadow-sm mb-4">
+        <div class="container">
+            <a class="navbar-brand" href="/">
+                <i class="fa-solid fa-cloud-sun-rain me-2"></i> Seoul Temperature Forecast Dashboard
+            </a>
+            <div class="ms-auto text-white">
+                <span class="badge bg-light text-dark"><i class="fa-solid fa-microchip me-1"></i> Random Forest Regressor</span>
+            </div>
+        </div>
+    </nav>
+
+    <div class="container mb-5">
+        {% block content %}{% endblock %}
+    </div>
+
+    <footer class="text-center py-4 bg-white border-top mt-auto">
+        <div class="container">
+            <p class="mb-1">Praktikum Penambangan Data - Model Deployment Flask</p>
+            <p class="mb-0 text-muted">Universitas Gadjah Mada &bull; 2026</p>
+        </div>
+    </footer>
+
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+</body>
+</html>

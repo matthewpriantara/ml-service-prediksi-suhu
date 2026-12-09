@@ -1,14 +1,34 @@
+from __future__ import annotations
+
+import io
+import json
 import math
 import os
+import time
+from typing import Any
+
 import joblib
 import pandas as pd
-from flask import Flask, jsonify, render_template, request
+import sklearn
+from flask import Flask, Response, jsonify, render_template, request
 from flask_cors import CORS
 
 app = Flask(__name__)
 CORS(app)
 
-FEATURE_NAMES = [
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+
+# Urutan 21 fitur sesuai kontrak Frontend (API_CONTRACT.md)
+API_FEATURE_NAMES = [
+    'Present_Tmax', 'Present_Tmin', 'LDAPS_RHmin', 'LDAPS_RHmax',
+    'LDAPS_Tmax_lapse', 'LDAPS_Tmin_lapse', 'LDAPS_WS', 'LDAPS_LH',
+    'LDAPS_CC1', 'LDAPS_CC2', 'LDAPS_CC3', 'LDAPS_CC4',
+    'LDAPS_PPT1', 'LDAPS_PPT2', 'LDAPS_PPT3', 'LDAPS_PPT4',
+    'lat', 'lon', 'DEM', 'Slope', 'Solar radiation'
+]
+
+# Urutan 21 fitur sesuai kolom training rf_seoul_model.model
+MODEL_FEATURE_NAMES = [
     'Present_Tmax', 'Present_Tmin', 'LDAPS_RHmin', 'LDAPS_RHmax',
     'LDAPS_Tmax_lapse', 'LDAPS_Tmin_lapse', 'LDAPS_WS', 'LDAPS_LH',
     'LDAPS_CC1', 'LDAPS_CC2', 'LDAPS_CC3', 'LDAPS_CC4',
@@ -17,226 +37,185 @@ FEATURE_NAMES = [
 ]
 
 GEO_FIELDS = ('lat', 'lon', 'DEM', 'Slope')
+MAX_BATCH_BYTES = 5 * 1024 * 1024
+MAX_BATCH_ROWS = 5000
 
-PRESET_SCENARIOS = [
-    {
-        'id': 'normal_summer',
-        'name': 'Musim Panas Normal (Stasiun 14)',
-        'description': 'Kondisi hari musim panas tipikal Seoul dengan tutupan awan sedang.',
-        'station': 14,
-        'features': {
-            'Present_Tmax': 29.9, 'Present_Tmin': 24.0,
-            'LDAPS_RHmin': 63.0433, 'LDAPS_RHmax': 88.9382,
-            'LDAPS_Tmax_lapse': 31.3482, 'LDAPS_Tmin_lapse': 25.9405,
-            'LDAPS_WS': 10.7795, 'LDAPS_LH': 20.0418,
-            'LDAPS_CC1': 0.3583, 'LDAPS_CC2': 0.7035,
-            'LDAPS_CC3': 0.4413, 'LDAPS_CC4': 0.144,
-            'LDAPS_PPT1': 0.0, 'LDAPS_PPT2': 0.0068,
-            'LDAPS_PPT3': 0.0, 'LDAPS_PPT4': 0.0,
-            'lat': 37.4967, 'lon': 126.927,
-            'DEM': 30.968, 'Slope': 0.618,
-            'Solar_radiation': 5365.0327
-        }
-    },
-    {
-        'id': 'heatwave',
-        'name': 'Gelombang Panas Ekstrem (Stasiun 18)',
-        'description': 'Suhu harian tinggi dengan radiasi matahari kuat.',
-        'station': 18,
-        'features': {
-            'Present_Tmax': 34.0, 'Present_Tmin': 24.2,
-            'LDAPS_RHmin': 49.6105, 'LDAPS_RHmax': 89.5323,
-            'LDAPS_Tmax_lapse': 31.9462, 'LDAPS_Tmin_lapse': 24.2313,
-            'LDAPS_WS': 5.3298, 'LDAPS_LH': 83.8723,
-            'LDAPS_CC1': 0.3026, 'LDAPS_CC2': 0.1939,
-            'LDAPS_CC3': 0.4537, 'LDAPS_CC4': 0.7634,
-            'LDAPS_PPT1': 0.0, 'LDAPS_PPT2': 0.0,
-            'LDAPS_PPT3': 0.0, 'LDAPS_PPT4': 0.253,
-            'lat': 37.4832, 'lon': 127.024,
-            'DEM': 56.4448, 'Slope': 1.2313,
-            'Solar_radiation': 5771.6304
-        }
-    },
-    {
-        'id': 'rainy_overcast',
-        'name': 'Hujan & Mendung Tebal (Stasiun 5)',
-        'description': 'Curah hujan tinggi disertai kelembapan tinggi dan tutupan awan tebal.',
-        'station': 5,
-        'features': {
-            'Present_Tmax': 26.0, 'Present_Tmin': 23.9,
-            'LDAPS_RHmin': 76.5731, 'LDAPS_RHmax': 95.3108,
-            'LDAPS_Tmax_lapse': 28.995, 'LDAPS_Tmin_lapse': 25.0252,
-            'LDAPS_WS': 9.5023, 'LDAPS_LH': 62.9987,
-            'LDAPS_CC1': 0.7802, 'LDAPS_CC2': 0.9354,
-            'LDAPS_CC3': 0.5169, 'LDAPS_CC4': 0.6621,
-            'LDAPS_PPT1': 5.289, 'LDAPS_PPT2': 21.6217,
-            'LDAPS_PPT3': 0.0843, 'LDAPS_PPT4': 2.7889,
-            'lat': 37.5507, 'lon': 127.135,
-            'DEM': 35.038, 'Slope': 0.5055,
-            'Solar_radiation': 5621.29
-        }
-    }
-]
+MODEL_METRICS = {
+    'r2': 0.8933,
+    'mae': 0.743,
+    'rmse': 1.0023,
+}
 
 
-def load_model():
-    """Load serialized RandomForestRegressor once at startup."""
-    base_dir = os.path.dirname(os.path.abspath(__file__))
+def resolve_model_path() -> str:
     candidates = [
-        os.path.join(base_dir, '..', 'model', 'rf_seoul_model.model'),
-        os.path.join(base_dir, 'rf_seoul_model.model'),
+        os.path.join(BASE_DIR, '..', 'model', 'rf_seoul_model.model'),
+        os.path.join(BASE_DIR, 'rf_seoul_model.model'),
         'rf_seoul_model.model',
     ]
     for model_path in candidates:
         if os.path.exists(model_path):
-            return joblib.load(model_path)
+            return model_path
     raise FileNotFoundError('Model rf_seoul_model.model tidak ditemukan.')
 
 
-def load_stations():
-    """Load unique station coordinates (station 1-25) from reference dataset."""
-    base_dir = os.path.dirname(os.path.abspath(__file__))
-    candidates = [
-        os.path.join(base_dir, '..', 'dataset', 'Bias_correction_ucl.csv'),
-        os.path.join(base_dir, 'Bias_correction_ucl.csv'),
-        'Bias_correction_ucl.csv',
-    ]
-    for csv_path in candidates:
-        if os.path.exists(csv_path):
-            df = pd.read_csv(csv_path, usecols=['station', *GEO_FIELDS])
-            df = df.dropna(subset=['station']).drop_duplicates(subset=['station']).sort_values('station')
-            return {
-                int(row['station']): {
-                    'station': int(row['station']),
-                    'lat': round(float(row['lat']), 4),
-                    'lon': round(float(row['lon']), 4),
-                    'DEM': round(float(row['DEM']), 4),
-                    'Slope': round(float(row['Slope']), 4),
-                }
-                for _, row in df.iterrows()
-            }
-    return {}
+def load_json_file(rel_path: str) -> list[dict[str, Any]]:
+    full_path = os.path.join(BASE_DIR, rel_path)
+    if not os.path.exists(full_path):
+        return []
+    with open(full_path, 'r', encoding='utf-8') as f:
+        return json.load(f)
 
 
-def compute_top_features(model, limit=5):
-    """Extract top feature importances from tree-based model."""
+def compute_global_importances(model: Any) -> list[dict[str, Any]]:
     importances = getattr(model, 'feature_importances_', None)
     if importances is None:
         return []
-    pairs = sorted(zip(FEATURE_NAMES, importances), key=lambda item: item[1], reverse=True)
+    pairs = sorted(
+        zip(API_FEATURE_NAMES, importances),
+        key=lambda item: item[1],
+        reverse=True,
+    )
     return [
         {'feature': name, 'importance': round(float(score), 4)}
-        for name, score in pairs[:limit]
+        for name, score in pairs
     ]
 
 
-def classify_temperature(pred_value, present_tmax):
-    """Map predicted temperature and delta to alert level, UI styling, and advice."""
+# Load model & referensi sekali saat startup (Deserialization)
+MODEL_PATH = resolve_model_path()
+MODEL = joblib.load(MODEL_PATH)
+STATIONS: list[dict[str, Any]] = load_json_file(os.path.join('data', 'stations.json'))
+STATIONS_BY_ID: dict[int, dict[str, Any]] = {
+    int(s['station_id']): s for s in STATIONS if 'station_id' in s
+}
+PRESETS: list[dict[str, Any]] = load_json_file(os.path.join('data', 'presets.json'))
+GLOBAL_IMPORTANCES: list[dict[str, Any]] = compute_global_importances(MODEL)
+TOP_FEATURES: list[dict[str, Any]] = GLOBAL_IMPORTANCES[:5]
+
+
+def classify_thermal_level(temp_c: float) -> str:
+    """Skala termal 5-level KMA sesuai kontrak Frontend."""
+    if temp_c < 25.0:
+        return 'cool'
+    if temp_c < 30.0:
+        return 'normal'
+    if temp_c < 33.0:
+        return 'warm'
+    if temp_c < 35.0:
+        return 'advisory'
+    return 'warning'
+
+
+def classify_html_alert(pred_value: float, present_tmax: float) -> dict[str, Any]:
+    """Helper tampilan untuk form HTML fallback (/predict)."""
     delta = round(pred_value - present_tmax, 2)
-    if pred_value < 22.0:
-        return {
-            'delta_temp': delta,
-            'alert_level': 'cool',
-            'category': 'Sejuk / Nyaman',
-            'alert_class': 'alert-info',
-            'icon': 'fa-snowflake',
-            'recommendation': 'Suhu relatif sejuk, disarankan membawa jaket atau pakaian hangat.'
-        }
-    if pred_value < 28.0:
-        return {
-            'delta_temp': delta,
-            'alert_level': 'normal',
-            'category': 'Moderat / Hangat Normal',
-            'alert_class': 'alert-success',
-            'icon': 'fa-sun',
-            'recommendation': 'Kondisi suhu ideal dan nyaman untuk aktivitas luar ruangan.'
-        }
-    if pred_value < 33.0:
-        return {
-            'delta_temp': delta,
-            'alert_level': 'warning',
-            'category': 'Panas / Waspada Suhu Tinggi',
-            'alert_class': 'alert-warning',
-            'icon': 'fa-temperature-high',
-            'recommendation': 'Gunakan pelindung matahari dan cukupi asupan cairan saat beraktivitas di luar.'
-        }
+    status = classify_thermal_level(pred_value)
+    mapping = {
+        'cool': ('Sejuk / Nyaman', 'alert-info', 'fa-snowflake'),
+        'normal': ('Nyaman / Hangat Normal', 'alert-success', 'fa-sun'),
+        'warm': ('Hangat / Waspada Suhu Tinggi', 'alert-warning', 'fa-temperature-high'),
+        'advisory': ('Siaga Gelombang Panas (KMA Advisory)', 'alert-warning', 'fa-temperature-high'),
+        'warning': ('Bahaya Gelombang Panas Ekstrem (KMA Warning)', 'alert-danger', 'fa-fire'),
+    }
+    category, alert_class, icon = mapping[status]
     return {
         'delta_temp': delta,
-        'alert_level': 'danger',
-        'category': 'Sangat Panas / Peringatan Gelombang Panas',
-        'alert_class': 'alert-danger',
-        'icon': 'fa-fire',
-        'recommendation': 'Batasi aktivitas fisik berat di luar ruangan pada siang hari dan jaga hidrasi.'
+        'heatwave_status': status,
+        'category': category,
+        'alert_class': alert_class,
+        'icon': icon,
     }
 
 
-def prepare_feature_dict(raw_payload):
-    """Validate and normalize a single JSON/dict payload into the 21 ordered model features."""
-    if not isinstance(raw_payload, dict):
-        raise ValueError('Payload harus berupa JSON object.')
+def error_response(
+    status_code: int,
+    code: str,
+    message: str,
+    details: dict[str, Any] | None = None,
+) -> tuple[Response, int]:
+    payload: dict[str, Any] = {
+        'error': {
+            'code': code,
+            'message': message,
+        }
+    }
+    if details is not None:
+        payload['error']['details'] = details
+    return jsonify(payload), status_code
 
-    payload = dict(raw_payload)
-    # Normalize raw CSV header variant ("Solar radiation" -> "Solar_radiation")
-    if 'Solar_radiation' not in payload and 'Solar radiation' in payload:
-        payload['Solar_radiation'] = payload['Solar radiation']
 
-    station_val = payload.get('station')
-    if station_val is not None and station_val != '':
+def parse_finite_float(value: Any) -> float | None:
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, str) and value.strip() == '':
+        return None
+    try:
+        num = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(num):
+        return None
+    return num
+
+
+def extract_api_feature_row(
+    raw_features: dict[str, Any],
+    station_id: Any = None,
+) -> tuple[dict[str, float] | None, dict[str, str]]:
+    """Validasi 21 fitur sesuai kontrak API (menerima 'Solar radiation' maupun 'Solar_radiation')."""
+    normalized = dict(raw_features)
+    if 'Solar radiation' not in normalized and 'Solar_radiation' in normalized:
+        normalized['Solar radiation'] = normalized['Solar_radiation']
+
+    if station_id is not None and station_id != '':
         try:
-            station_id = int(float(station_val))
-        except (ValueError, TypeError) as exc:
-            raise ValueError(f'Nilai station tidak valid: {station_val}') from exc
-        if station_id not in STATIONS:
-            raise ValueError(f'Station {station_id} tidak ditemukan (valid: 1-25).')
-        for geo_key in GEO_FIELDS:
-            if payload.get(geo_key) in (None, ''):
-                payload[geo_key] = STATIONS[station_id][geo_key]
+            sid = int(float(station_id))
+            if sid in STATIONS_BY_ID:
+                for geo_key in GEO_FIELDS:
+                    if normalized.get(geo_key) in (None, ''):
+                        normalized[geo_key] = STATIONS_BY_ID[sid][geo_key]
+        except (TypeError, ValueError):
+            pass
 
-    missing = [feat for feat in FEATURE_NAMES if feat not in payload or payload[feat] in (None, '')]
-    if missing:
-        raise ValueError(f'Fitur wajib belum lengkap: {", ".join(missing)}')
+    row: dict[str, float] = {}
+    field_errors: dict[str, str] = {}
 
-    cleaned = {}
-    for feat in FEATURE_NAMES:
-        try:
-            val = float(payload[feat])
-        except (ValueError, TypeError) as exc:
-            raise ValueError(f'Nilai fitur "{feat}" harus numerik, diterima: {payload[feat]!r}') from exc
-        if not math.isfinite(val):
-            raise ValueError(f'Nilai fitur "{feat}" tidak boleh NaN atau Infinity.')
-        cleaned[feat] = val
+    for feat in API_FEATURE_NAMES:
+        if feat not in normalized:
+            field_errors[feat] = f"Field '{feat}' wajib diisi."
+            continue
+        parsed = parse_finite_float(normalized[feat])
+        if parsed is None:
+            field_errors[feat] = f"Field '{feat}' harus berupa angka valid (bukan kosong atau NaN)."
+            continue
+        row[feat] = parsed
 
-    return cleaned
-
-
-def predict_rows(feature_rows):
-    """Run batch inference and build structured results for one or more validated rows."""
-    df_input = pd.DataFrame(feature_rows, columns=FEATURE_NAMES)
-    predictions = MODEL.predict(df_input)
-    results = []
-    for row_data, raw_pred in zip(feature_rows, predictions):
-        pred_value = float(raw_pred)
-        insight = classify_temperature(pred_value, row_data['Present_Tmax'])
-        results.append({
-            'prediction_Next_Tmax': round(pred_value, 2),
-            'delta_temp': insight['delta_temp'],
-            'alert_level': insight['alert_level'],
-            'category': insight['category'],
-            'recommendation': insight['recommendation'],
-            'unit': 'Celsius',
-            'model': 'Random Forest Regressor (100 Trees)'
-        })
-    return results
+    if field_errors:
+        return None, field_errors
+    return row, {}
 
 
-MODEL = load_model()
-STATIONS = load_stations()
-TOP_FEATURES = compute_top_features(MODEL)
+def to_model_dataframe(api_rows: list[dict[str, float]]) -> pd.DataFrame:
+    """Konversi dict fitur API ('Solar radiation') ke DataFrame fitur model ('Solar_radiation')."""
+    model_rows = []
+    for row in api_rows:
+        m_row = dict(row)
+        m_row['Solar_radiation'] = m_row.pop('Solar radiation')
+        model_rows.append(m_row)
+    return pd.DataFrame(model_rows, columns=MODEL_FEATURE_NAMES)
 
+
+# ==========================================
+# HTML Form Routes (Fallback / Demo Modul)
+# ==========================================
 
 @app.route('/')
 def index():
-    default_vals = dict(PRESET_SCENARIOS[0]['features'])
+    default_vals = {}
+    if PRESETS:
+        for k, v in PRESETS[0]['features'].items():
+            default_vals['Solar_radiation' if k == 'Solar radiation' else k] = v
     return render_template('index.html', defaults=default_vals)
 
 
@@ -244,13 +223,13 @@ def index():
 def predict():
     try:
         input_data = {}
-        for feature in FEATURE_NAMES:
+        for feature in MODEL_FEATURE_NAMES:
             val = request.form.get(feature)
             input_data[feature] = float(val) if val is not None and val != '' else 0.0
 
-        df_input = pd.DataFrame([input_data], columns=FEATURE_NAMES)
+        df_input = pd.DataFrame([input_data], columns=MODEL_FEATURE_NAMES)
         pred_value = float(MODEL.predict(df_input)[0])
-        insight = classify_temperature(pred_value, input_data['Present_Tmax'])
+        insight = classify_html_alert(pred_value, input_data['Present_Tmax'])
 
         return render_template(
             'result.html',
@@ -259,109 +238,271 @@ def predict():
             delta=insight['delta_temp'],
             category=insight['category'],
             alert_class=insight['alert_class'],
-            icon=insight['icon']
+            icon=insight['icon'],
         )
     except Exception as e:
         return render_template('result.html', error=str(e))
 
 
+# ==========================================
+# RESTful JSON API Routes (Sesuai API_CONTRACT.md)
+# ==========================================
+
 @app.route('/health', methods=['GET'])
-def health():
+@app.route('/api/health', methods=['GET'])
+def api_health() -> Response:
     return jsonify({
         'status': 'ok',
         'model_loaded': MODEL is not None,
-        'model_name': 'Random Forest Regressor (100 Trees)',
-        'expected_features': len(FEATURE_NAMES),
-        'feature_names': FEATURE_NAMES,
-        'stations_loaded': len(STATIONS),
-        'top_features': TOP_FEATURES
+        'model_file': os.path.basename(MODEL_PATH),
+        'n_features': len(API_FEATURE_NAMES),
+        'sklearn_version': sklearn.__version__,
+    })
+
+
+@app.route('/api/model-info', methods=['GET'])
+def api_model_info() -> Response:
+    return jsonify({
+        'algorithm': type(MODEL).__name__,
+        'n_estimators': int(getattr(MODEL, 'n_estimators', 100)),
+        'target': 'Next_Tmax',
+        'unit': 'C',
+        'metrics': MODEL_METRICS,
+        'feature_names': API_FEATURE_NAMES,
+        'feature_importances': GLOBAL_IMPORTANCES,
     })
 
 
 @app.route('/api/stations', methods=['GET'])
-def get_stations():
-    return jsonify({
-        'status': 'success',
-        'count': len(STATIONS),
-        'stations': list(STATIONS.values())
-    })
+def api_stations() -> Response:
+    return jsonify({'stations': STATIONS})
 
 
 @app.route('/api/presets', methods=['GET'])
-def get_presets():
-    return jsonify({
-        'status': 'success',
-        'count': len(PRESET_SCENARIOS),
-        'presets': PRESET_SCENARIOS
-    })
+def api_presets() -> Response:
+    return jsonify({'presets': PRESETS})
 
 
 @app.route('/api/predict', methods=['POST'])
-def api_predict():
-    try:
-        data = request.get_json(silent=True)
-        if not isinstance(data, dict):
-            return jsonify({'status': 'error', 'message': 'Body request harus berupa JSON object.'}), 400
+def api_predict() -> tuple[Response, int] | Response:
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return error_response(
+            400,
+            'BAD_REQUEST',
+            'Body request harus berupa JSON yang valid.',
+        )
 
-        cleaned = prepare_feature_dict(data)
-        result = predict_rows([cleaned])[0]
-        return jsonify({
-            'status': 'success',
-            **result,
-            'top_features': TOP_FEATURES
-        })
-    except ValueError as e:
-        return jsonify({'status': 'error', 'message': str(e)}), 400
-    except Exception as e:
-        return jsonify({'status': 'error', 'message': f'Terjadi kesalahan server: {e}'}), 500
+    # Mendukung format utama Frontend {"features": {...}} maupun flat JSON langsung
+    if isinstance(payload.get('features'), dict):
+        raw_features = payload['features']
+        station_id = payload.get('station_id', payload.get('station'))
+    elif any(k in payload for k in ('Present_Tmax', 'LDAPS_Tmax_lapse')):
+        raw_features = payload
+        station_id = payload.get('station_id', payload.get('station'))
+    else:
+        return error_response(
+            422,
+            'VALIDATION_ERROR',
+            "Objek 'features' wajib disertakan berisi 21 parameter cuaca.",
+            {'field_errors': {}, 'missing_columns': API_FEATURE_NAMES},
+        )
+
+    row, field_errors = extract_api_feature_row(raw_features, station_id=station_id)
+    if row is None:
+        return error_response(
+            422,
+            'VALIDATION_ERROR',
+            'Input cuaca tidak valid atau belum lengkap.',
+            {'field_errors': field_errors, 'missing_columns': []},
+        )
+
+    start = time.perf_counter()
+    df_input = to_model_dataframe([row])
+    predicted = float(MODEL.predict(df_input)[0])
+    inference_ms = round((time.perf_counter() - start) * 1000.0, 2)
+
+    predicted_rounded = round(predicted, 2)
+    present_tmax = round(row['Present_Tmax'], 2)
+    delta_t = round(predicted_rounded - present_tmax, 2)
+    status = classify_thermal_level(predicted_rounded)
+
+    top_factors = [
+        {
+            'feature': item['feature'],
+            'importance': item['importance'],
+            'value': round(row[item['feature']], 4),
+        }
+        for item in GLOBAL_IMPORTANCES[:7]
+    ]
+
+    return jsonify({
+        'predicted_tmax': predicted_rounded,
+        'present_tmax': present_tmax,
+        'delta_t': delta_t,
+        'heatwave_status': status,
+        'inference_ms': inference_ms,
+        'top_factors': top_factors,
+    })
 
 
+@app.route('/api/predict/batch', methods=['POST'])
 @app.route('/api/predict-batch', methods=['POST'])
-def api_predict_batch():
+def api_predict_batch() -> tuple[Response, int] | Response:
+    if 'file' not in request.files:
+        return error_response(
+            400,
+            'BAD_REQUEST',
+            "Field multipart 'file' (.csv) wajib disertakan.",
+        )
+
+    uploaded = request.files['file']
+    filename = (uploaded.filename or '').lower()
+    if not filename.endswith('.csv'):
+        return error_response(
+            400,
+            'INVALID_CSV',
+            'Berkas unggahan harus berekstensi .csv.',
+        )
+
+    raw_bytes = uploaded.read()
+    if len(raw_bytes) > MAX_BATCH_BYTES:
+        return error_response(
+            413,
+            'PAYLOAD_TOO_LARGE',
+            'Ukuran file CSV melebihi batas maksimal 5 MB.',
+        )
+
+    if not raw_bytes.strip():
+        return error_response(
+            400,
+            'INVALID_CSV',
+            'File CSV kosong.',
+        )
+
     try:
-        if 'file' in request.files:
-            uploaded = request.files['file']
-            if not uploaded or not uploaded.filename:
-                return jsonify({'status': 'error', 'message': 'File CSV kosong.'}), 400
-            df_csv = pd.read_csv(uploaded)
-            if 'Solar radiation' in df_csv.columns and 'Solar_radiation' not in df_csv.columns:
-                df_csv = df_csv.rename(columns={'Solar radiation': 'Solar_radiation'})
-            raw_rows = df_csv.to_dict(orient='records')
-        else:
-            body = request.get_json(silent=True)
-            if isinstance(body, dict) and isinstance(body.get('rows'), list):
-                raw_rows = body['rows']
-            elif isinstance(body, list):
-                raw_rows = body
+        csv_text = raw_bytes.decode('utf-8-sig')
+        df_csv = pd.read_csv(io.StringIO(csv_text))
+    except Exception as exc:
+        return error_response(
+            400,
+            'INVALID_CSV',
+            f'Gagal membaca struktur file CSV: {exc}',
+        )
+
+    if len(df_csv) == 0:
+        return error_response(
+            400,
+            'INVALID_CSV',
+            'File CSV tidak memiliki baris data.',
+        )
+
+    if len(df_csv) > MAX_BATCH_ROWS:
+        return error_response(
+            413,
+            'PAYLOAD_TOO_LARGE',
+            f'Jumlah baris melebihi batas maksimal {MAX_BATCH_ROWS} baris.',
+        )
+
+    if 'Solar radiation' not in df_csv.columns and 'Solar_radiation' in df_csv.columns:
+        df_csv = df_csv.rename(columns={'Solar_radiation': 'Solar radiation'})
+
+    missing_columns = [col for col in API_FEATURE_NAMES if col not in df_csv.columns]
+    if missing_columns:
+        return error_response(
+            400,
+            'INVALID_CSV',
+            'Kolom wajib pada CSV belum lengkap.',
+            {'missing_columns': missing_columns},
+        )
+
+    valid_rows: list[dict[str, float]] = []
+    valid_indices: list[int] = []
+    row_results: list[dict[str, Any]] = []
+
+    has_date = 'Date' in df_csv.columns
+    has_station = 'station' in df_csv.columns
+
+    for idx, series in df_csv.iterrows():
+        row_num = int(idx) + 1
+        label_parts: list[str] = []
+        if has_date and pd.notna(series['Date']):
+            label_parts.append(str(series['Date']).strip())
+        if has_station and pd.notna(series['station']):
+            try:
+                label_parts.append(f"Stasiun {int(float(series['station']))}")
+            except (TypeError, ValueError):
+                label_parts.append(str(series['station']).strip())
+        row_label = ' | '.join(label_parts) if label_parts else f'Baris {row_num}'
+
+        parsed_row: dict[str, float] = {}
+        invalid_cols: list[str] = []
+        for feat in API_FEATURE_NAMES:
+            val = parse_finite_float(series[feat])
+            if val is None:
+                invalid_cols.append(feat)
             else:
-                return jsonify({
-                    'status': 'error',
-                    'message': 'Kirim JSON array, object {"rows": [...]}, atau multipart form-data "file" (.csv).'
-                }), 400
+                parsed_row[feat] = val
 
-        if not raw_rows:
-            return jsonify({'status': 'error', 'message': 'Daftar data kosong.'}), 400
-        if len(raw_rows) > 500:
-            return jsonify({'status': 'error', 'message': 'Maksimal 500 baris per request batch.'}), 400
+        if invalid_cols:
+            preview_cols = ', '.join(invalid_cols[:3])
+            extra = f' (+{len(invalid_cols) - 3} lainnya)' if len(invalid_cols) > 3 else ''
+            row_results.append({
+                'row_index': row_num,
+                'row_label': row_label,
+                'present_tmax': parse_finite_float(series.get('Present_Tmax')),
+                'predicted_tmax': None,
+                'delta_t': None,
+                'heatwave_status': None,
+                'error': f'Nilai tidak valid pada: {preview_cols}{extra}',
+            })
+        else:
+            valid_indices.append(len(row_results))
+            valid_rows.append(parsed_row)
+            row_results.append({
+                'row_index': row_num,
+                'row_label': row_label,
+                'present_tmax': round(parsed_row['Present_Tmax'], 2),
+                'predicted_tmax': None,
+                'delta_t': None,
+                'heatwave_status': None,
+                'error': None,
+            })
 
-        cleaned_rows = [prepare_feature_dict(row) for row in raw_rows]
-        results = predict_rows(cleaned_rows)
-        temps = [item['prediction_Next_Tmax'] for item in results]
+    start = time.perf_counter()
+    predicted_values: list[float] = []
+    if valid_rows:
+        df_batch = to_model_dataframe(valid_rows)
+        preds = MODEL.predict(df_batch)
+        for result_pos, pred in zip(valid_indices, preds):
+            pred_rounded = round(float(pred), 2)
+            present = row_results[result_pos]['present_tmax']
+            status = classify_thermal_level(pred_rounded)
+            row_results[result_pos]['predicted_tmax'] = pred_rounded
+            row_results[result_pos]['delta_t'] = round(pred_rounded - present, 2)
+            row_results[result_pos]['heatwave_status'] = status
+            predicted_values.append(pred_rounded)
+    inference_ms = round((time.perf_counter() - start) * 1000.0, 2)
 
-        return jsonify({
-            'status': 'success',
-            'count': len(results),
-            'summary': {
-                'avg_prediction': round(sum(temps) / len(temps), 2),
-                'min_prediction': min(temps),
-                'max_prediction': max(temps)
-            },
-            'results': results
-        })
-    except ValueError as e:
-        return jsonify({'status': 'error', 'message': str(e)}), 400
-    except Exception as e:
-        return jsonify({'status': 'error', 'message': f'Gagal memproses batch: {e}'}), 500
+    advisory_count = sum(1 for item in row_results if item['heatwave_status'] == 'advisory')
+    warning_count = sum(1 for item in row_results if item['heatwave_status'] == 'warning')
+
+    summary = {
+        'min_tmax': round(min(predicted_values), 2) if predicted_values else None,
+        'max_tmax': round(max(predicted_values), 2) if predicted_values else None,
+        'avg_tmax': round(sum(predicted_values) / len(predicted_values), 2) if predicted_values else None,
+        'advisory_count': advisory_count,
+        'warning_count': warning_count,
+    }
+
+    return jsonify({
+        'total_rows': len(df_csv),
+        'processed_rows': len(valid_rows),
+        'failed_rows': len(df_csv) - len(valid_rows),
+        'inference_ms': inference_ms,
+        'summary': summary,
+        'rows': row_results,
+    })
 
 
 if __name__ == '__main__':
